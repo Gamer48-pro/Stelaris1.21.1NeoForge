@@ -23,7 +23,7 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 public class LivingSeasons {
     public static final String ID = "livingseasons";
     public static final String[] NAMES = {"spring", "summer", "autumn", "winter"};
-    public static final int SEASON_DAYS = 7;
+    public static final int SEASON_DAYS = 20;
 
     /** Last day number received by the client. */
     public static volatile int clientDay = 0;
@@ -63,9 +63,9 @@ public class LivingSeasons {
         for (int i = 0; i < NAMES.length; i++) {
             final int index = i;
             root.then(Commands.literal(NAMES[i]).requires(s -> s.hasPermission(2)).executes(c -> {
-                // jump to the middle of the chosen season
+                // start of the season; autumn a few days in so the colours show
                 c.getSource().getServer().overworld()
-                        .setDayTime((index * SEASON_DAYS + 3) * 24000L + 1000);
+                        .setDayTime((index * SEASON_DAYS + (index == 2 ? 3 : 0)) * 24000L + 1000);
                 return query(c);
             }));
         }

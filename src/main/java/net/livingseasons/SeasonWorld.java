@@ -82,7 +82,12 @@ public class SeasonWorld {
     public void tick(LevelTickEvent.Post event) {
         if (!(event.getLevel() instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD) return;
         long day = level.getDayTime() / 24000;
+        LivingSeasons.clientDay = (int) day;
         if (day != lastDay) {
+            if (lastDay >= 0 && LivingSeasons.season(day) != 1
+                    && LivingSeasons.season(day) != LivingSeasons.season(lastDay)) {
+                level.setWeatherParameters(0, 12000, true, false);
+            }
             lastDay = day;
             PacketDistributor.sendToAllPlayers(new LivingSeasons.SeasonPayload((int) day));
         }
@@ -97,7 +102,7 @@ public class SeasonWorld {
                 if (!level.hasChunksAt(column.offset(-2, 0, -2), column.offset(2, 0, 2))) continue;
                 update(level, surface(level, column), season, wind, random);
             }
-            if (season == 1 && !level.isRaining() && random.nextInt(2400) == 0) {
+            if (season == 1 && day % LivingSeasons.SEASON_DAYS >= 4 && !level.isRaining() && random.nextInt(2400) == 0) {
                 lightning(level, player.blockPosition()
                         .offset(random.nextInt(97) - 48, 0, random.nextInt(97) - 48));
             }
@@ -113,9 +118,9 @@ public class SeasonWorld {
         boolean warmed = level.getBrightness(LightLayer.BLOCK, pos) > 9;
 
         if (state.is(LivingSeasons.LEAF_PILE.get())) {
-            if (season < 2) {
+            if (season < 2 && random.nextInt(18) == 0) {
                 removeLayer(level, pos, state);
-            } else {
+            } else if (season >= 2) {
                 // wind moves loose leaves until they meet a wall
                 BlockPos next = pos.relative(wind);
                 if (random.nextInt(4) == 0 && level.getBlockState(next).isAir()
@@ -124,7 +129,7 @@ public class SeasonWorld {
                     addLayer(level, next, LivingSeasons.LEAF_PILE.get().defaultBlockState());
                 }
             }
-        } else if (season == 2) {
+        } else if (season == 2 && random.nextInt(4) < level.getDayTime() / 24000 % LivingSeasons.SEASON_DAYS) {
             dropLeaves(level, pos, random);
         }
 
@@ -133,26 +138,36 @@ public class SeasonWorld {
                 // lakes freeze from the shore inwards
                 for (Direction d : Direction.Plane.HORIZONTAL) {
                     BlockState side = level.getBlockState(pos.below().relative(d));
-                    if (side.is(Blocks.ICE) || side.isSolid()) {
+                    if ((side.is(Blocks.ICE) || side.isSolid()) && random.nextInt(10) == 0) {
                         level.setBlockAndUpdate(pos.below(), Blocks.ICE.defaultBlockState());
                         break;
                     }
                 }
             } else if (state.is(Blocks.SNOW) && warmed) {
                 removeLayer(level, pos, state);
-            } else if (level.isRaining() && biome.hasPrecipitation() && !warmed) {
+            } else if (level.getRainLevel(1F) > 0.9F && biome.hasPrecipitation() && !warmed
+                    && random.nextInt(10) == 0) {
                 snow(level, pos, wind);
             }
-            slide(level, surface(level, pos));
+            // snow only slides during heavy weather, and only from deep piles
+            BlockPos top = surface(level, pos);
+            if (level.isThundering() && layers(level.getBlockState(top)) >= 6 && random.nextInt(10) == 0) {
+                slide(level, top);
+            }
             return;
         }
 
         boolean thaw = !biome.coldEnoughToSnow(pos);
-        if (!thaw) return;
+        // each column is visited about every 500 ticks: a deep cover lasts 2-4 days
+        if (!thaw || random.nextInt(18) != 0) return;
         // spring sun melts open places first
         boolean sunny = level.isDay() && !level.isRaining();
-        if (state.is(Blocks.SNOW) && (sunny || random.nextInt(4) == 0)) {
+        if (state.is(Blocks.SNOW) && (sunny || random.nextInt(2) == 0)) {
             removeLayer(level, pos, state);
+            if (layers(state) == 1 && random.nextInt(6) == 0
+                    && Blocks.SHORT_GRASS.defaultBlockState().canSurvive(level, pos)) {
+                level.setBlockAndUpdate(pos, Blocks.SHORT_GRASS.defaultBlockState());
+            }
             if (season == 0 && random.nextInt(60) == 0 && hollow(level, pos)) {
                 level.setBlockAndUpdate(pos, Blocks.WATER.defaultBlockState());
             }
@@ -161,7 +176,7 @@ public class SeasonWorld {
             level.setBlockAndUpdate(pos.below(), Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 8));
         } else if (below.is(Blocks.ICE) && level.getBlockState(pos.below(2)).is(Blocks.WATER)) {
             level.setBlockAndUpdate(pos.below(), Blocks.WATER.defaultBlockState());
-        } else if (season == 1 && below.is(Blocks.WATER) && below.getFluidState().isSource()
+        } else if (season == 1 && level.getDayTime() / 24000 % LivingSeasons.SEASON_DAYS >= 4 && below.is(Blocks.WATER) && below.getFluidState().isSource()
                 && level.getBlockState(pos.below(2)).isSolid() && solidSides(level, pos.below()) >= 2
                 && random.nextInt(8) == 0) {
             level.setBlockAndUpdate(pos.below(), Blocks.AIR.defaultBlockState());
@@ -194,6 +209,13 @@ public class SeasonWorld {
         if (level.getBlockState(ground.below()).getBlock() instanceof SnowLayerBlock) ground = ground.below();
         BlockState below = level.getBlockState(ground.below());
         BlockState state = level.getBlockState(ground);
+        if (state.is(Blocks.SHORT_GRASS) || state.is(Blocks.FERN) || state.is(Blocks.TALL_GRASS)
+                || state.is(Blocks.LARGE_FERN)) {
+            BlockPos base = state.is(Blocks.TALL_GRASS) || state.is(Blocks.LARGE_FERN)
+                    ? (level.getBlockState(ground.below()).is(state.getBlock()) ? ground.below() : ground) : ground;
+            level.setBlockAndUpdate(base, Blocks.SNOW.defaultBlockState());
+            return;
+        }
         // steep roofs shed their snow
         if (below.is(BlockTags.STAIRS)) return;
 
@@ -207,8 +229,8 @@ public class SeasonWorld {
         state = level.getBlockState(ground);
         if (!state.is(Blocks.SNOW) || layers(state) < 8) return;
         boolean roof = (below.is(BlockTags.PLANKS) || below.is(BlockTags.WOODEN_SLABS))
-                && level.getBlockState(ground.below(2)).isAir();
-        if (roof) {
+                && level.getBlockState(ground.below(2)).isAir() && flat(level, ground.below());
+        if (roof && level.getRandom().nextInt(10) == 0) {
             level.destroyBlock(ground.below(), true);
             level.setBlockAndUpdate(ground, Blocks.AIR.defaultBlockState());
         } else if (lee) {
@@ -220,6 +242,16 @@ public class SeasonWorld {
                 drifts.add(ground);
             }
         }
+    }
+
+    private static boolean flat(ServerLevel level, BlockPos center) {
+        for (int x = -1; x <= 1; x++) {
+            for (int z = -1; z <= 1; z++) {
+                BlockState s = level.getBlockState(center.offset(x, 0, z));
+                if (!s.is(BlockTags.PLANKS) && !s.is(BlockTags.WOODEN_SLABS)) return false;
+            }
+        }
+        return true;
     }
 
     /** Moves one layer downhill if a pile is more than 2 layers taller than its neighbour. */

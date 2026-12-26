@@ -3,6 +3,8 @@ loaderVersion="[4,)"
 license="MIT"
 [[mods]]
 modId="livingseasons"
-version="0.4.0"
+version="0.6.0"
 displayName="Living Seasons (NeoForge port)"
 authors="Filip Lung (original), test port"
+[[mixins]]
+config="livingseasons.mixins.json"

@@ -57,6 +57,10 @@ public class ChunkCatchUp {
             long key = queue.iterator().next();
             queue.remove(key);
             ChunkPos chunk = new ChunkPos(key);
+            // near players the weather does the work, so nothing pops in
+            if (level.players().stream().anyMatch(p -> p.chunkPosition().getChessboardDistance(chunk) <= 8)) {
+                continue;
+            }
             BlockPos min = new BlockPos(chunk.getMinBlockX() - 1, 64, chunk.getMinBlockZ() - 1);
             if (!level.hasChunksAt(min, min.offset(17, 0, 17))) {
                 queue.add(key);
@@ -101,13 +105,14 @@ public class ChunkCatchUp {
                 return;
             }
             if (level.getBrightness(LightLayer.BLOCK, pos) > 9 || below.is(BlockTags.STAIRS)) return;
-            int target = Math.min(6, winterDay + 1);
+            if (winterDay < 2) return;
+            int target = Math.min(4, winterDay - 1);
             boolean canAdd = state.isAir() && Blocks.SNOW.defaultBlockState().canSurvive(level, pos);
             boolean lower = state.is(Blocks.SNOW) && state.getValue(SnowLayerBlock.LAYERS) < target;
             if (canAdd || lower) {
                 set(level, pos, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, target));
             }
-        } else if (!biome.coldEnoughToSnow(pos)) {
+        } else if (!biome.coldEnoughToSnow(pos) && (season != 0 || day % LivingSeasons.SEASON_DAYS >= 3)) {
             if (state.is(Blocks.SNOW)) set(level, pos, Blocks.AIR.defaultBlockState());
             Drifts drifts = Drifts.get(level);
             for (BlockPos p = pos.below(); drifts.has(level, p); p = p.below()) {

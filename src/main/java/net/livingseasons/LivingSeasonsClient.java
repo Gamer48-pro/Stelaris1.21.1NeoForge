@@ -46,24 +46,52 @@ public class LivingSeasonsClient {
         event.register((state, level, pos, tint) -> {
             int base = level != null && pos != null ? BiomeColors.getAverageGrassColor(level, pos)
                     : GrassColor.get(0.5, 1.0);
-            return switch (season()) {
-                case 1 -> 0xB5B048;
-                case 2 -> 0xA89A4A;
-                case 3 -> 0x8F9579;
-                default -> base;
-            };
+            int now = season();
+            return blend(grass((now + 3) % 4, base), grass(now, base), progress(0));
         }, Blocks.GRASS_BLOCK, Blocks.SHORT_GRASS, Blocks.FERN);
     }
 
-    private static int leaves(BlockPos pos, int base) {
-        int season = season();
+    private static int grass(int season, int base) {
+        return switch (season) {
+            case 1 -> 0xB5B048;
+            case 2 -> 0xA89A4A;
+            case 3 -> 0x8F9579;
+            default -> base;
+        };
+    }
+
+    private static int leaf(int season, BlockPos pos, int base) {
         if (season == 3) return 0x7A6A55;
         if (season != 2) return base;
-        // autumn starts on the mountain tops and moves down
-        float progress = (LivingSeasons.clientDay % LivingSeasons.SEASON_DAYS + 1F) / LivingSeasons.SEASON_DAYS;
-        if (pos != null && progress < (160 - pos.getY()) / 160F) return base;
         return pos == null ? AUTUMN[1]
                 : AUTUMN[Math.floorMod((pos.getX() >> 2) * 31 + (pos.getZ() >> 2) * 17, AUTUMN.length)];
+    }
+
+    /** 0..1 over the first four days of a season, after an optional delay in days. */
+    private static float progress(int delay) {
+        int day = LivingSeasons.clientDay % LivingSeasons.SEASON_DAYS;
+        return Math.max(0F, Math.min(1F, (day + 1 - delay) / 4F));
+    }
+
+    private static int blend(int from, int to, float t) {
+        int result = 0;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            int a = (from >> shift) & 255;
+            int b = (to >> shift) & 255;
+            result |= (int) (a + (b - a) * t) << shift;
+        }
+        return result;
+    }
+
+    private static int leaves(BlockPos pos, int base) {
+        int now = season();
+        int delay = 0;
+        if (now == 2 && pos != null) {
+            // mountain tops turn first, then patch by patch further down
+            delay = Math.max(0, Math.min(4, (160 - pos.getY()) / 32))
+                    + Math.floorMod((pos.getX() >> 3) + (pos.getZ() >> 3), 3);
+        }
+        return blend(leaf((now + 3) % 4, pos, base), leaf(now, pos, base), progress(delay));
     }
 
     private void tick(ClientTickEvent.Post event) {
